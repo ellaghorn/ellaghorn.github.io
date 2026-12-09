@@ -1,0 +1,24 @@
+---
+title: "Ella Horn"
+image: headshot.png
+about:
+  template: trestles
+  image-width: 20em
+  image-shape: rounded
+  links:
+    - icon: linkedin
+      text: LinkedIn
+      href: https://www.linkedin.com/feed/?trk=guest_homepage-basic_nav-header-signin
+    - icon: github
+      text: Github
+      href: https://github.com/ellaghorn
+    - icon: envelope
+      text: Contact Me
+      href: mailto:ellahorn@uark.edu
+---
+  Motivated engineering student at the University of Arkansas with hands-on experience
+in inside sales and inventory management. Skilled in Excel, customer service, and
+basic programming (Java, R), with a strong foundation in analytical problem-solving
+and collaboration. Reliable team player who delivers accurate quotes, processes
+orders efficiently, and supports inventory accuracy. Seeking internships or entry-level
+engineering roles to apply technical training and improve operational processes.

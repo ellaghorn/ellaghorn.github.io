@@ -1,0 +1,110 @@
+---
+title: "Airline Reliability: Comparing Flights by Price, Time, and Delay Risk"
+author: "Myself, Reese Martin, and Hudson Woods"
+date: "2026-12-08"
+categories: [Java, Machine Learning, Optimization, code]
+image: "search-page.png"
+format:
+  html:
+    code-fold: true
+    code-tools: true
+---
+
+During the Fall Semester of 2026, I completed the final project for INEG 22203 as part of Team 09. Our project, Airline Reliability, is a web app that helps travelers compare flights by price, travel time, number of stops, and estimated delay risk. Instead of choosing a flight on price alone, users can filter and rank their options based on what matters most to them. We built the app in Java with Gradle, used Vaadin for the web interface, pulled live flight results from the Ignav flight search API, trained a delay model on historical data from the U.S. Bureau of Transportation Statistics (BTS), and ranked the results with Google OR-Tools.
+
+My main role on the team was building the Vaadin website and writing the user guide. I also connected the website to the team's delay model and to the Ignav API.
+
+[Link to our GitHub repository: 1269_22203_FinalProject_Team-09](https://github.com/1269INEG22203/1269_22203_FinalProject_Team-09)
+
+## The Data
+
+We used two sources of data:
+
+-   **BTS on-time performance data** for January, February, and March 2026. Each row is one domestic U.S. flight, with its route, scheduled departure time, day of the week, and whether it arrived 15 or more minutes late, was cancelled, or was diverted.
+-   **The Ignav flight search API**, which returns live one-way fares for a chosen route and date, including the price, each flight segment, and the departure and arrival times.
+
+[BTS Airline On-Time Performance Data](https://transtats.bts.gov/DatabaseInfo.asp?QO_VQ=EFD)
+
+## How the App Works
+
+![The user picks two airports by typing a city or airport name, and the app sends the airport codes and date to Ignav. Each trip Ignav returns is checked: trips that stay within the United States are scored by our BTS delay model, while trips that cross a border receive a simulated value for the demo. The trips are then filtered by the user's limits and ranked, using an OR-Tools integer program for the "Balanced" option, before they appear in the results table.](system-flow.png)
+
+## The Delay Model
+
+Our team trained a logistic regression model in Java using the SMILE machine learning library. The model learns from January's domestic flights and uses three pieces of information about each flight: its route (the departure and arrival airports), its local departure hour, and the day of the week. Its output is the probability that the flight will arrive at least 15 minutes late.
+
+To test it fairly, we trained on January only and scored the model on February and March, which it never saw. We compared it against a baseline that predicts January's overall delay rate for every flight, using the Brier score, where a lower score is better. The model outperformed the baseline on both February and March data.
+
+We chose not to include the airline in the model. Ignav reports which airline sells a ticket, but not always which airline actually operates the plane, and using the selling airline would have matched some flights to the wrong historical records.
+
+For a trip with a connection, the app combines the risk of each flight. A trip has no late flight only if every flight is on time, so the trip risk is one minus the product of each flight's on-time chance (this treats the flights as independent, which is a simplification):
+
+``` latex
+P(\text{trip late}) = 1 - \prod_{i=1}^{n} \left(1 - p_i\right)
+```
+
+## Ranking with OR-Tools
+
+When the user chooses "Balanced," the app ranks trips with an integer program solved by OR-Tools. Each trip first gets a score from 0 (best of the options) to 1 (worst) for price, travel time, and delay risk, and the three are averaged with equal weights. The integer program then picks the single best trip that fits the user's limits:
+
+``` latex
+\begin{aligned}
+\min \quad & \sum_{i} s_i x_i \\
+\text{s.t.} \quad & \sum_{i} x_i = 1 \\
+& \sum_{i} \text{price}_i \, x_i \le \text{max price} \\
+& \sum_{i} \text{stops}_i \, x_i \le \text{max stops} \\
+& x_i \in \{0, 1\}
+\end{aligned}
+```
+
+Here, x~i~ equals 1 if trip i is recommended, and s~i~ is its weighted score. To build a ranked list, the app solves the program, saves the chosen trip, blocks it, and solves again to find the next-best trip.
+
+``` java
+//Pick exactly one trip
+MPConstraint pickOne = solver.makeConstraint(1, 1, "Pick One Trip");
+for (int i = 0; i < x.size(); i++) {
+    pickOne.setCoefficient(x.get(i), 1);
+}
+
+//Budget constraint (only when the user entered a max price)
+if (maxPrice != null) {
+    MPConstraint budget = solver.makeConstraint(negInfinity, maxPrice, "Budget");
+    for (int i = 0; i < x.size(); i++) {
+        budget.setCoefficient(x.get(i), trips.get(i).getPrice().doubleValue());
+    }
+}
+
+//Connections constraint
+MPConstraint stops = solver.makeConstraint(negInfinity, maxStops, "Max Stops");
+for (int i = 0; i < x.size(); i++) {
+    stops.setCoefficient(x.get(i), trips.get(i).getConnectionCount());
+}
+
+//Create objective function (lower score is better)
+MPObjective obj = solver.objective();
+for (int i = 0; i < x.size(); i++) {
+    obj.setCoefficient(x.get(i), scores[i]);
+}
+obj.setMinimization();
+```
+
+## The Website
+
+![The search page I built in Vaadin. Users choose their departure and arrival airports by typing a city, an airport name, or a three-letter code, pick a date, and set their preferences before searching.](search-page.png)
+
+I built the website with Vaadin, a Java framework that creates web pages without writing HTML or JavaScript. The page has three parts:
+
+-   **Airport search:** Most people know their city, not their airport code, so I created a lookup file of airports and built drop-down boxes that search by city, airport name, or code. Typing "Little Rock" finds Bill and Hillary Clinton National Airport (LIT), and the full airport name appears under the box to confirm the choice.
+-   **Preferences:** Users can set a maximum price, limit the number of stops, and choose what matters most: lowest price, shortest trip, lowest delay risk, or a balanced combination. Changing a preference re-sorts the results right away without searching again.
+-   **Results table:** Each row is one way to make the trip, with the airline, price, local departure and arrival times, the full route with every airport spelled out, total travel time, stops and layovers, and a color-coded delay risk (green for low, orange for medium, red for high).
+
+## Challenges
+
+-   **Missing airline information:** Ignav does not always identify the operating airline, so our team changed the model to use only the route and time.
+-   **Routes without history:** The model can only score routes that were flown in January, so some domestic trips show "Not available" for delay risk.
+-   **Domestic data only:** BTS data only covers flights within the United States, and we could not find free flight-by-flight delay data for the rest of the world. To still demonstrate international searches, the app shows a simulated delay value for trips that cross a border. These values are random numbers between 9% and 21%, they are clearly labeled "Simulated" on the page, and they are not predictions.
+-   **Keeping the code readable:** Some early versions of the website used advanced Java features, such as running searches in the background. I simplified the code so every team member could read and explain it, and we marked the parts written with AI help using comments, following our team's disclosure rule.
+
+## What I Learned
+
+This project showed me how much work goes into turning a model into something a person can actually use. Training the model was only one part. We also had to clean the data, test the model on months it had never seen, connect it to a live API, decide what to do when data was missing, set up an optimization model for ranking, and design a page that someone without an aviation background could understand. I also learned how to work in a shared Java project with Gradle and GitHub, and how to write a user guide that explains each feature in plain language.

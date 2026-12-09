@@ -1,0 +1,19 @@
+---
+title: "Ella Horn"
+image: headshot.png
+about:
+  template: trestles
+  image-width: 20em
+  links:
+    - icon: linkedin
+      text: LinkedIn
+      href: https://www.linkedin.com/feed/?trk=guest_homepage-basic_nav-header-signin
+    - icon: github
+      text: Github
+      href: https://github.com/ellaghorn
+    - icon: envelope
+      text: Contact Me
+      href: mailto:ellahorn@uark.edu
+---
+
+This is me editing the description to show where this change was once rendered.

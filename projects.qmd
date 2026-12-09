@@ -1,0 +1,11 @@
+---
+title: "Projects"
+listing: 
+  contents: posts
+  sort: "date"
+  categories: true
+  sort-ui: false
+  filter-ui: false
+page-layout: full
+title-block-banner: true
+---

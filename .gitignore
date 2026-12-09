@@ -1,0 +1,11 @@
+.Rproj.user/
+.Rhistory
+.RData
+.DS_Store
+.quarto/
+_site/
+Data Visualization Team Project.pptx_files/
+Data Visualization Team Project.pptx.html
+
+/.quarto/
+**/*.quarto_ipynb
