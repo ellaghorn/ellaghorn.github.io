@@ -1,0 +1,137 @@
+---
+title: "Designing a Resilient Crude Oil Pipeline Network for Central Europe"
+author: "Myself and Bridger Hastings"
+date: "2026-12-10"
+categories: [Optimization, AMPL, Operations Research, code]
+image: "base-network.png"
+format:
+  html:
+    code-fold: true
+    code-tools: true
+---
+
+During the Fall Semester of 2026, I completed the final project for INEG 26103 (Operations Research) with Bridger Hastings. We designed a new crude oil pipeline network to supply three inland refineries in Central Europe from four sea ports at the lowest possible construction cost, then tested how much more it would cost to build a network that keeps working if one of the ports shuts down. We built the optimization model in AMPL and solved every version of it to proven optimality with the CPLEX solver in Google Colab.
+
+## The Problem
+
+Three large inland refineries, PCK Schwedt and TotalEnergies Leuna in eastern Germany and Slovnaft in Bratislava, Slovakia, ran almost entirely on Russian crude from the Druzhba pipeline until 2022. Germany stopped importing Russian pipeline crude in 2023, and Slovnaft still depends on a pipeline branch that has been interrupted several times since. Because all three refineries are inland, every barrel of crude has to arrive by pipeline.
+
+In our scenario, a consortium wants to build a new pipeline network that supplies all three refineries with seaborne crude from four sea terminals: Wilhelmshaven, Rostock, Gdańsk and Trieste. The consortium has to decide:
+
+-   **Routing:** which of 42 candidate corridors to build.
+-   **Sizing:** which pipe size (18, 28, 36 or 40 inches) to use on each corridor that is built.
+-   **Flow:** how much crude each port sends, and how it moves through the pipes to the refineries.
+
+The best design is not obvious. A 40 inch pipe costs about 2.2 times as much as an 18 inch pipe but carries about 5.4 times as much crude, which rewards shared trunk lines. Schwedt and Leuna each need more crude than any one port can spare, so each must be fed from at least two ports. Trieste is the closest port to Bratislava, but that route crosses the Alps, where building can cost up to twice as much per kilometer.
+
+## The Data
+
+| Refinery        | Demand (Mt/yr) |     | Port          | Spare capacity (Mt/yr) |
+|-----------------|----------------|-----|---------------|------------------------|
+| Schwedt (DE)    | 11.6           |     | Wilhelmshaven | 10.0                   |
+| Leuna (DE)      | 11.4           |     | Rostock       | 9.0                    |
+| Bratislava (SK) | 6.0            |     | Gdańsk        | 9.0                    |
+|                 |                |     | Trieste       | 8.6                    |
+| **Total**       | **29.0**       |     | **Total**     | **36.6**               |
+
+We gathered port capacities from terminal and pipeline reports, refinery demand from published nameplate capacities, and pipe capacities from real European crude pipelines of each size. Construction cost was set at €70,000 per inch of diameter per kilometer, between the costs of two recent German pipelines (OPAL at about €39,000 and EUGAL at over €100,000). Each corridor's length is the straight-line distance times 1.15 to allow for detours, and a terrain factor raises the cost on hilly and mountainous routes:
+
+``` latex
+c_{ijk} = 0.070 \times D_k \times t_{ij} \times l_{ij} \quad \text{(million €)}
+```
+
+![The candidate network: 4 ports, 3 refineries, 18 junction cities and 42 corridors totaling 7,839 km. Line color shows the terrain class, and the number on each line is its length in km.](candidate-network.png)
+
+## The Model
+
+The model is a minimum cost network flow problem with fixed-charge (binary) build decisions. Ports are supply nodes, refineries are demand nodes, and junction cities are transshipment nodes. Crude can move either way along a corridor, so each corridor gives two arcs. The variable y~ijk~ equals 1 if corridor (i, j) is built with a pipe of size k, and x~ij~ is the crude flow on arc (i, j).
+
+``` latex
+\begin{aligned}
+\min \quad & z = \sum_{(i,j) \in E} \sum_{k \in K} c_{ijk} \, y_{ijk} \\
+\text{s.t.} \quad & \sum_{(i,j) \in A} x_{ij} - \sum_{(j,i) \in A} x_{ji} \le q_i && \forall i \in P \quad \text{(port supply)} \\
+& \sum_{(j,i) \in A} x_{ji} - \sum_{(i,j) \in A} x_{ij} = d_i && \forall i \in R \quad \text{(refinery demand)} \\
+& \sum_{(j,i) \in A} x_{ji} - \sum_{(i,j) \in A} x_{ij} = 0 && \forall i \in J \quad \text{(junction balance)} \\
+& x_{ij} + x_{ji} \le \sum_{k \in K} u_k \, y_{ijk} && \forall (i,j) \in E \quad \text{(pipe capacity)} \\
+& \sum_{k \in K} y_{ijk} \le 1 && \forall (i,j) \in E \quad \text{(one pipe per corridor)} \\
+& y_{ijk} \in \{0,1\}, \quad x_{ij} \ge 0
+\end{aligned}
+```
+
+The pipe capacity constraint is what links the two decisions: if no pipe is built on a corridor, its capacity is zero, so no crude can flow on it. The model has 168 binary build variables, 84 flow variables and 109 constraints. Here is the AMPL model file:
+
+``` ampl
+var y {E, K} binary;
+var x {A} >= 0;
+
+minimize TotalCost:
+    sum {(i,j) in E, k in K} c[i,j,k] * y[i,j,k];
+
+subject to PortSupply {i in P}:
+    sum {(i,j) in A} x[i,j] - sum {(j,i) in A} x[j,i] <= q[i];
+
+subject to RefineryDemand {i in R}:
+    sum {(j,i) in A} x[j,i] - sum {(i,j) in A} x[i,j] = d[i];
+
+subject to Junction {i in J}:
+    sum {(j,i) in A} x[j,i] - sum {(i,j) in A} x[i,j] = 0;
+
+subject to PipeCapacity {(i,j) in E}:
+    x[i,j] + x[j,i] <= sum {k in K} u[k] * y[i,j,k];
+
+subject to OnePipePerCorridor {(i,j) in E}:
+    sum {k in K} y[i,j,k] <= 1;
+```
+
+## Base Case Result
+
+![The optimal base case network costs 2,520 M€ and builds 11 pipes, all 18 inches, totaling 1,801 km.](base-network.png)
+
+The cheapest network costs **2,520 million euros**. Schwedt receives 8.0 Mt/yr each from Rostock and Gdańsk, keeps 11.6 and passes 4.4 on to Leuna through Berlin. Leuna also gets 7.0 Mt/yr from Wilhelmshaven, and Bratislava is fed only from Trieste over the short Alpine route. No pipe larger than 18 inches is needed, because no single flow exceeds the 8.0 Mt/yr an 18 inch pipe carries.
+
+## Sensitivity Analysis
+
+| Test                         | Cost (M€) | Change from base | Network      |
+|------------------------------|-----------|------------------|--------------|
+| Base case                    | 2,520     |                  | 11 pipes     |
+| Dedicated lines (no sharing) | 2,639     | +119 (+4.7%)     | Different    |
+| OPAL cost (0.55 times)       | 1,386     | −1,134 (−45%)    | Same as base |
+| EUGAL cost (1.55 times)      | 3,907     | +1,387 (+55%)    | Same as base |
+| Gdańsk expansion delayed     | 3,548     | +1,028 (+41%)    | Different    |
+| Terrain effect halved        | 2,395     | −125 (−5.0%)     | Same as base |
+| Terrain effect 1.5 times     | 2,646     | +126 (+5.0%)     | Same as base |
+
+-   **Sharing pipes pays off.** Giving each refinery its own dedicated pipes costs 119 M€ more, because Leuna can no longer take crude through Schwedt and Berlin.
+-   **The design is stable.** Scaling the construction cost changes the budget but not the network, and changing the terrain factors moves the cost only about 5%.
+-   **Gdańsk capacity matters most.** If the Gdańsk terminal expansion is delayed, cost rises 41%, larger 28 inch pipes are needed, and Trieste crude has to be routed north to Leuna.
+
+## Extension: Planning for a Port Shutdown
+
+The base network only has to work with all four ports open, and it leaves Bratislava connected only to Trieste. If Trieste shut down because of a strike, accident or storm, Bratislava would receive nothing. For our extension, we changed the model so that one set of pipes, built once, has to carry a workable flow in several situations: all ports open, or one particular port closed. Each situation gets its own flow variables, but every situation must use the same pipes:
+
+``` latex
+x_{ijs} + x_{jis} \le \sum_{k \in K} u_k \, y_{ijk} \qquad \forall (i,j) \in E, \; s \in S
+```
+
+Closing any one port leaves at most 28.0 Mt/yr of crude against 29.0 Mt/yr of demand, so requiring full demand during a shutdown has no solution. Instead, the open ports run at full capacity and every refinery receives the same share of its demand (from 91.7% with Wilhelmshaven closed to 96.6% with Trieste closed).
+
+![(a) The base network. (b) to (e) Networks that work with all ports open and with the named port closed. (f) The resilient network that works with any one port closed. Orange lines are 28 inch pipes.](shutdown-networks.png)
+
+| Network works with            | Cost (M€) | Increase over base |
+|-------------------------------|-----------|--------------------|
+| All ports open only           | 2,520     |                    |
+| Open, or Wilhelmshaven closed | 4,245     | +1,725 (+68%)      |
+| Open, or Rostock closed       | 4,343     | +1,823 (+72%)      |
+| Open, or Gdańsk closed        | 4,180     | +1,660 (+66%)      |
+| Open, or Trieste closed       | 3,835     | +1,315 (+52%)      |
+| Open, or any one port closed  | 4,593     | +2,073 (+82%)      |
+
+Designing for even one shutdown joins the base case's two separate systems into one connected network. Rostock is the hardest port to lose, because replacing it means running Wilhelmshaven at full capacity. Protecting against every possible shutdown costs only 250 M€ more than protecting against Rostock alone, so if the consortium protects against one closure, it should protect against all of them. Full supply security adds about 2.1 billion euros (82%), and that is the decision the consortium faces.
+
+## Use of AI
+
+We used Anthropic's Claude to search for and screen sources on port capacity, refinery demand, real pipelines and construction costs, to write most of the AMPL code from our formulation, and to help format the report, figures and slides. We checked every value against its source, solved every model to proven optimality, and compared each cost and network in our report with the saved solver output, rerunning every model after each code change.
+
+## What I Learned
+
+This project taught me how to turn a real-world planning problem into a mathematical model: defining the decisions, writing the constraints, and finding defensible data for every parameter. I learned that the cheapest network can also be the most fragile, and that a sensitivity test only reveals something new if it changes relative costs or capacities, since scaling every cost by the same number can never change the design. Building the extension also showed me how a model has to change when the first version of a requirement turns out to be impossible, which led us to the equal share rule. Finally, I gained hands-on experience writing and running AMPL models with CPLEX and organizing every test as its own repeatable block of code.
